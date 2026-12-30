@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>edu-sheet-guard — Rà lỗi danh sách học viên trên RAM</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #FAF8F4; color: #08152E; line-height: 1.55; padding: 28px 16px 48px;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; display: grid; gap: 20px; }
+    header { display: grid; gap: 8px; }
+    .badge {
+      display: inline-flex; width: fit-content; padding: 4px 12px; border-radius: 999px;
+      background: #ECFDF5; border: 1px solid rgba(4,120,87,0.22); color: #047857;
+      font-size: 12px; font-weight: 700;
+    }
+    h1 { font-family: Georgia, "Times New Roman", serif; font-size: 32px; line-height: 1.2; }
+    .sub { color: #475569; font-size: 15px; max-width: 680px; }
+    .panel {
+      background: #FFFFFF; border: 1px solid #E7E2D8; border-radius: 20px; padding: 20px;
+    }
+    .drop {
+      border: 2px dashed #CBD5E1; border-radius: 16px; padding: 24px; text-align: center;
+      display: grid; gap: 12px; justify-items: center; background: #FCFCFB;
+    }
+    .drop.drag { border-color: #047857; background: #ECFDF5; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    button, .file-btn {
+      border: 1px solid #E7E2D8; background: #FFFFFF; color: #08152E; cursor: pointer;
+      padding: 10px 18px; border-radius: 999px; font-size: 14px; font-weight: 600;
+    }
+    .primary { background: #047857; color: #FFFFFF; border-color: #047857; }
+    .primary:hover { background: #065F46; }
+    .dark { background: #08152E; color: #FFFFFF; border-color: #08152E; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .stat { background: #FAF8F4; border: 1px solid #E7E2D8; border-radius: 14px; padding: 14px; }
+    .stat .k { font-size: 12px; color: #64748B; font-weight: 600; }
+    .stat .v { font-size: 26px; font-weight: 800; margin-top: 2px; }
+    .ok { color: #047857; } .err { color: #B45309; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #E7E2D8; }
+    th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #64748B; }
+    .code {
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: #FEF3C7; color: #92400E; white-space: nowrap;
+    }
+    .empty { color: #047857; font-weight: 600; font-size: 14px; }
+    footer { font-size: 12px; color: #64748B; text-align: center; padding-top: 6px; }
+    footer a { color: #047857; font-weight: 600; text-decoration: none; }
+    @media (max-width: 600px) { .stats { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <span class="badge">100% chạy trên RAM · 0% tải file lên mạng</span>
+      <h1>edu-sheet-guard</h1>
+      <p class="sub">
+        Kéo thả danh sách học viên (.csv hoặc .tsv) để bắt lỗi trùng mã, sai ngày sinh và ô trống ngay trên máy.
+        Mã định danh luôn được che ẩn khi hiển thị cảnh báo.
+      </p>
+    </header>
+
+    <section class="panel">
+      <div id="dropZone" class="drop">
+        <p><strong>Thả file .csv / .tsv vào đây</strong> hoặc chọn từ máy tính</p>
+        <div class="actions">
+          <label class="file-btn dark">
+            Chọn file từ máy
+            <input id="fileInput" type="file" accept=".csv,.tsv,.txt" hidden />
+          </label>
+          <button id="sampleBtn" type="button" class="primary">Chạy thử danh sách mẫu (15 học viên)</button>
+          <button id="downloadBtn" type="button" disabled>Tải file sạch (.csv)</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="resultSection" class="panel" hidden>
+      <div class="stats" style="margin-bottom: 16px;">
+        <div class="stat"><div class="k">Tổng dòng dữ liệu</div><div id="statTotal" class="v">0</div></div>
+        <div class="stat"><div class="k">Dòng hợp lệ</div><div id="statValid" class="v ok">0</div></div>
+        <div class="stat"><div class="k">Cảnh báo cần sửa</div><div id="statError" class="v err">0</div></div>
+      </div>
+      <div id="issuesBox"></div>
+    </section>
+
+    <footer>
+      Đóng tab là bộ nhớ tự sạch · Mã nguồn mở MIT bởi <a href="https://teca.ai.vn/thanh" target="_blank" rel="noopener noreferrer">Bùi Ngọc Thành</a>
+    </footer>
+  </div>
+
+  <script type="module">
+    import { parseCsv, validateRoster } from "./validator.mjs";
+
+    const fileInput = document.getElementById("fileInput");
+    const sampleBtn = document.getElementById("sampleBtn");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const dropZone = document.getElementById("dropZone");
+    const resultSection = document.getElementById("resultSection");
+    const issuesBox = document.getElementById("issuesBox");
+
+    let latestCleanCsv = "";
+
+    function escapeHtml(text) {
+      return String(text ?? "").replace(/[&<>"']/g, (m) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]
+      ));
+    }
+
+    function runCheck(csvText) {
+      const result = validateRoster(parseCsv(csvText));
+      latestCleanCsv = result.cleanCsv;
+      resultSection.hidden = false;
+      document.getElementById("statTotal").textContent = String(result.totalRows);
+      document.getElementById("statValid").textContent = String(result.validCount);
+      document.getElementById("statError").textContent = String(result.errorCount);
+      downloadBtn.disabled = !result.cleanCsv || result.validCount === 0;
+
+      if (result.issues.length === 0) {
+        issuesBox.innerHTML = `<p class="empty">Tuyệt vời! Toàn bộ danh sách sạch, không phát hiện lỗi nào.</p>`;
+        return;
+      }
+
+      const rowsHtml = result.issues.map((item) => `
+        <tr>
+          <td>Dòng ${item.rowNumber}</td>
+          <td><span class="code">${escapeHtml(item.code)}</span></td>
+          <td>${escapeHtml(item.studentId)}</td>
+          <td>${escapeHtml(item.maskedRef || "-")}</td>
+          <td>${escapeHtml(item.message)}</td>
+        </tr>
+      `).join("");
+
+      issuesBox.innerHTML = `
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Vị trí</th><th>Loại lỗi</th><th>Mã HV</th><th>Định danh (đã che)</th><th>Chi tiết</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (file) runCheck(await file.text());
+    });
+
+    sampleBtn.addEventListener("click", async () => {
+      const res = await fetch("./sample_students.csv");
+      runCheck(await res.text());
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      if (!latestCleanCsv) return;
+      const blob = new Blob(["\uFEFF" + latestCleanCsv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "danh_sach_sach.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("drag"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag"));
+    dropZone.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("drag");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) runCheck(await file.text());
+    });
+  </script>
+</body>
+</html>
